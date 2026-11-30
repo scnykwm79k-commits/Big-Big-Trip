@@ -45,7 +45,7 @@
 
         #lock-screen {
             position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-            background: #1e293b; z-index: 100;
+            background-color: #1e293b; background-size: cover; background-position: center; z-index: 100;
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             color: white;
         }
@@ -186,6 +186,23 @@
             padding: 10px 22px; border-radius: 999px; box-shadow: 0 4px 12px rgba(200, 16, 46, .35);
         }
 
+        /* Statistiques du voyage (en tête du carnet) */
+        .trip-stats { margin-top: 2rem; }
+        .stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+        .stat { border-top: 3px solid var(--c-ink); padding-top: .5rem; font-family: var(--f-display); }
+        .stat-num { display: block; font-weight: 700; font-size: clamp(1.6rem, 6vw, 2.2rem); line-height: 1; }
+        .stat-num small { font-size: .55em; font-weight: 600; margin-left: 2px; }
+        .stat-label { display: block; color: var(--c-slate); font-weight: 500; font-size: .95rem; margin-top: .3rem; line-height: 1.2; }
+        .stats-block { margin-top: 1.75rem; }
+        .stats-h { font-family: var(--f-display); font-weight: 600; font-size: 1.3rem; margin: 0 0 .6rem; display: flex; align-items: baseline; gap: .6rem; }
+        .stats-h span { color: var(--c-slate); font-weight: 500; font-size: 1rem; }
+        .country-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+        .country-list li { font-family: var(--f-display); font-size: 1.02rem; background: #fff; border: 1.5px solid var(--c-line); border-radius: 999px; padding: 3px 12px; color: var(--c-slate); }
+        .country-list li.done { border-color: var(--c-ink); color: var(--c-ink); }
+        .country-list li b { font-weight: 600; }
+        .stats-p { font-family: var(--f-text); font-size: 1.05rem; line-height: 1.6; margin: 0; }
+        .stats-p button { font-family: var(--f-display); font-size: 1rem; color: var(--c-ink); text-decoration: underline; text-decoration-color: var(--c-red); text-decoration-thickness: 2px; text-underline-offset: 3px; margin-left: .4rem; }
+
         /* Formulaire d'écriture */
         .sheet { position: fixed; inset: 0; z-index: 70; background: rgba(27, 42, 65, .45); display: none; align-items: flex-end; justify-content: center; }
         .sheet.is-open { display: flex; }
@@ -223,6 +240,12 @@
         #lb-next { right: 12px; top: 50%; transform: translateY(-50%); }
         #lb-close { top: 12px; right: 12px; font-size: 1.2rem; }
         .lb-count { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); color: #fff; font-family: var(--f-display); font-size: 1.05rem; }
+
+        #lock-screen h1 { text-shadow: 0 2px 12px rgba(0,0,0,0.5); }
+
+        /* Fins d'étape sans camping proche : anneau orange */
+        .milestone-icon.no-camp { box-shadow: 0 0 0 3px #f59e0b, 0 2px 4px rgba(0,0,0,0.3); }
+        .camp-pin { width: 22px; height: 22px; line-height: 18px; text-align: center; font-size: 12px; background: #fff; border: 2px solid #059669; border-radius: 50%; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
 
         /* Vue 3D */
         #btn-3d {
@@ -361,7 +384,9 @@
             <button id="btn-reset-gpx" class="text-[11px] text-gray-500 underline mt-1">Remplacer par la liste du code</button>
         </div>
 
-        <button id="btn-recalc" class="w-full bg-blue-100 text-blue-700 hover:bg-blue-200 font-semibold py-2 rounded mb-6 transition">🔄 Recalculer les étapes</button>
+        <button id="btn-recalc" class="w-full bg-blue-100 text-blue-700 hover:bg-blue-200 font-semibold py-2 rounded mb-3 transition">🔄 Recalculer les étapes</button>
+        <button id="btn-campings" class="w-full bg-emerald-100 text-emerald-700 hover:bg-emerald-200 font-semibold py-2 rounded mb-1 transition disabled:opacity-50">🏕️ Chercher les campings des étapes</button>
+        <p id="campings-info" class="text-[11px] text-gray-500 mb-6"></p>
 
         <div class="bg-gray-100 p-4 rounded mb-6">
             <p class="text-sm text-gray-600 mb-1">Total Distance</p>
@@ -420,6 +445,7 @@
                 <h1 id="carnet-title">Carnet de route</h1>
                 <p class="carnet-sub" id="carnet-sub"></p>
                 <p class="carnet-status" id="carnet-status"></p>
+                <div id="trip-stats" class="trip-stats"></div>
             </header>
             <ol id="carnet-list" class="carnet-list"></ol>
             <div id="carnet-empty" class="carnet-empty" hidden></div>
@@ -609,6 +635,21 @@
         }
         let traceStatus = {};      // index du tracé -> 'ok' | 'error' | 'empty'
         let transportDayCount = 0; // jours de transport dans la planification
+
+        // Image de fond de l'écran d'accueil : fichier posé à côté d'index.html (laisser '' pour aucun).
+        // Pendant le voyage, la dernière photo du carnet la remplace automatiquement.
+        const LOADING_BG_IMAGE = 'fond.webp';
+        const LOADING_BG_LATEST_PHOTO = true;
+
+        // Campings des fins d'étape (recherche OpenStreetMap enregistrée dans le cloud)
+        const CAMPING_RADIUS_KM = 10;
+        let campings = lsGet('my_bike_trip_campings', {}) || {};
+        const campKey = (lat, lng) => `${Math.round(lat * 1000)}_${Math.round(lng * 1000)}`;
+
+        // Trace effectuée (en vert) et données pour les statistiques
+        let lastGlobalPoints = [];
+        let doneSegments = [];
+        let statsVersion = 0;
 
         // === PARAMÈTRES DE PLANIFICATION (désormais sauvegardés) ===
         const PARAM_DEFAULTS = { 'target-dist': 70, 'max-dist': 120, 'target-elev-min': 450, 'target-elev-max': 1350, 'rest-days': 2 };
@@ -814,6 +855,7 @@
         }).addTo(map);
 
         const gpxLayerGroup = L.featureGroup().addTo(map);
+        const doneLayerGroup = L.layerGroup().addTo(map); // portion déjà roulée, en vert par-dessus
         const poiLayerGroup = L.featureGroup().addTo(map);
         const milestoneLayerGroup = L.layerGroup().addTo(map);
 
@@ -903,6 +945,10 @@
                     lsSet('my_bike_trip_params', data.params);
                 }
                 if ('lastPosition' in data) renderSharedPosition(data.lastPosition);
+                if (data.campings && typeof data.campings === 'object') {
+                    campings = data.campings;
+                    lsSet('my_bike_trip_campings', campings);
+                }
                 if (Array.isArray(data.gpxList) && data.gpxList.length &&
                     JSON.stringify(data.gpxList) !== JSON.stringify(tracesAutomatiques)) {
                     tracesAutomatiques = data.gpxList;
@@ -1487,6 +1533,13 @@
             return `<div class="borne" aria-hidden="true"><div class="borne-body"><div class="borne-cap">${cap}</div>${km ? `<div class="borne-km">${km}</div>` : ''}</div></div>`;
         }
 
+        function setLockBackground(src) {
+            const lock = document.getElementById('lock-screen');
+            if (!src || lock.style.display === 'none') return;
+            lock.style.backgroundImage = `linear-gradient(rgba(15, 23, 42, 0.35), rgba(15, 23, 42, 0.8)), url("${src}")`;
+        }
+        if (LOADING_BG_IMAGE) setLockBackground(encodeURI(LOADING_BG_IMAGE));
+
         function renderCarnetHead() {
             document.getElementById('carnet-sub').textContent = CARNET_SUBTITLE;
             const status = document.getElementById('carnet-status');
@@ -1544,6 +1597,7 @@
             carnetWriteBtn.classList.toggle('hidden', !isAdminSignedIn());
             if (carnetEl.classList.contains('hidden')) return;
             renderCarnetHead();
+            renderStats();
             carnetList.innerHTML = '';
             if (!posts.length) {
                 carnetEmpty.innerHTML = borneHtml('J1', 'km 0') + (isAdminSignedIn()
@@ -1590,6 +1644,10 @@
             onSnapshot(query(postsCol, orderBy('date', 'desc')), { includeMetadataChanges: true }, (snap) => {
                 posts = snap.docs.map(d => ({ id: d.id, ...d.data(), pending: d.metadata.hasPendingWrites }));
                 posts.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+                if (LOADING_BG_LATEST_PHOTO) {
+                    const latest = posts.find(p => (p.photos || []).some(ph => isSafeImg(ph.preview)));
+                    if (latest) setLockBackground(latest.photos.find(ph => isSafeImg(ph.preview)).preview);
+                }
                 renderCarnet();
                 renderPostMarkers();
                 updateCarnetCount();
@@ -1999,6 +2057,22 @@
                 map3d.addLayer({ id: 'route-train', type: 'line', source: 'route', filter: ['==', ['get', 'mode'], 'train'],
                     layout: { 'line-join': 'round' }, paint: { 'line-color': '#ef4444', 'line-width': 3, 'line-dasharray': [2, 2] } });
             }
+            const doneData = {
+                type: 'Feature', properties: {},
+                geometry: { type: 'MultiLineString', coordinates: doneSegments.map(seg => {
+                    const step = Math.max(1, Math.floor(seg.length / 3000));
+                    const c = seg.filter((_, i) => i % step === 0).map(p => [p.lng, p.lat]);
+                    c.push([seg[seg.length - 1].lng, seg[seg.length - 1].lat]);
+                    return c;
+                }) }
+            };
+            if (map3d.getSource('route-done')) {
+                map3d.getSource('route-done').setData(doneData);
+            } else {
+                map3d.addSource('route-done', { type: 'geojson', data: doneData });
+                map3d.addLayer({ id: 'route-done', type: 'line', source: 'route-done',
+                    layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#16a34a', 'line-width': 5 } });
+            }
 
             // Bulles d'étape et dernière position partagée
             markers3d.forEach(m => m.remove());
@@ -2081,6 +2155,351 @@
         document.getElementById('btn-3d').addEventListener('click', open3D);
         document.getElementById('close3d').addEventListener('click', close3D);
 
+        // =====================================================================
+        // === TRACE DÉJÀ EFFECTUÉE (en vert) ===
+        // =====================================================================
+        function getDoneIdx() {
+            if (completedDays <= 0) return -1;
+            const days = Object.keys(milestoneInfo).map(Number).filter(d => d <= completedDays);
+            if (!days.length) return -1;
+            const info = milestoneInfo[Math.max(...days)];
+            return typeof info.idx === 'number' ? info.idx : -1;
+        }
+        function getDoneTotals() {
+            const days = Object.keys(milestoneInfo).map(Number).filter(d => d <= completedDays);
+            if (completedDays <= 0 || !days.length) return { km: 0, up: 0, down: 0 };
+            const info = milestoneInfo[Math.max(...days)];
+            return { km: info.km || 0, up: info.cumUp || 0, down: info.cumDown || 0 };
+        }
+
+        function drawDoneTrace() {
+            doneLayerGroup.clearLayers();
+            doneSegments = [];
+            const doneIdx = getDoneIdx();
+            if (doneIdx < 0) return;
+            let current = [];
+            let prev = null;
+            for (let i = 0; i <= doneIdx && i < lastGlobalPoints.length; i++) {
+                const p = lastGlobalPoints[i];
+                if (p.tripMode === 'train') {
+                    if (current.length > 1) doneSegments.push(current);
+                    current = []; prev = null;
+                    continue;
+                }
+                if (prev && map.distance(prev, p) > 20000) {
+                    if (current.length > 1) doneSegments.push(current);
+                    current = [];
+                }
+                current.push(p);
+                prev = p;
+            }
+            if (current.length > 1) doneSegments.push(current);
+            if (doneSegments.length) {
+                L.polyline(doneSegments, { color: '#16a34a', weight: 5, opacity: 0.95, interactive: false }).addTo(doneLayerGroup);
+            }
+        }
+
+        // =====================================================================
+        // === CAMPINGS DES FINS D'ÉTAPE (OpenStreetMap / Overpass) ===
+        // Recherche lancée par l'admin, résultat enregistré dans le cloud :
+        // les visiteurs voient les campings sans rien recharger.
+        // =====================================================================
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+        const btnCampings = document.getElementById('btn-campings');
+
+        function updateCampingsInfo() {
+            const el = document.getElementById('campings-info');
+            const ends = Object.values(milestoneInfo);
+            if (!ends.length) { el.textContent = ''; return; }
+            let found = 0, none = 0, todo = 0;
+            ends.forEach(info => {
+                const c = campings[campKey(info.lat, info.lng)];
+                if (c === undefined) todo++;
+                else if (c === null) none++;
+                else found++;
+            });
+            el.textContent = todo === ends.length
+                ? `Pas encore cherchés (${ends.length} étapes).`
+                : `${found} étapes avec camping, ${none} sans camping à moins de ${CAMPING_RADIUS_KM} km` + (todo ? `, ${todo} à chercher (étapes modifiées).` : '.');
+        }
+
+        async function overpassQuery(queryText) {
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const res = await fetch('https://overpass-api.de/api/interpreter', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: 'data=' + encodeURIComponent(queryText)
+                });
+                if (res.ok) return res.json();
+                if (res.status === 429 || res.status === 504) { await sleep(8000 * (attempt + 1)); continue; }
+                throw new Error(`Overpass ${res.status}`);
+            }
+            throw new Error('Overpass indisponible');
+        }
+
+        btnCampings.addEventListener('click', async () => {
+            if (!isInitialLoadingFinished) return;
+            if (!isAdminSignedIn()) { updateStatus("Connectez-vous en admin pour lancer la recherche."); return; }
+            const ends = Object.values(milestoneInfo).map(info => ({ lat: info.lat, lng: info.lng, key: campKey(info.lat, info.lng) }));
+            const todo = ends.filter(e => !(e.key in campings));
+            if (!todo.length) { updateStatus("Toutes les fins d'étape ont déjà été cherchées."); return; }
+
+            btnCampings.disabled = true;
+            const radius = CAMPING_RADIUS_KM * 1000;
+            const CHUNK = 15;
+            let done = 0;
+            try {
+                for (let i = 0; i < todo.length; i += CHUNK) {
+                    const chunk = todo.slice(i, i + CHUNK);
+                    updateStatus(`Recherche des campings : ${done}/${todo.length} étapes…`, true);
+                    const q = `[out:json][timeout:90];(` +
+                        chunk.map(e => `nwr["tourism"="camp_site"](around:${radius},${e.lat.toFixed(5)},${e.lng.toFixed(5)});`).join('') +
+                        `);out center tags;`;
+                    const data = await overpassQuery(q);
+                    const sites = (data.elements || [])
+                        .map(el => ({
+                            lat: el.lat ?? (el.center && el.center.lat),
+                            lng: el.lon ?? (el.center && el.center.lon),
+                            tags: el.tags || {},
+                            osm: `${el.type}/${el.id}`
+                        }))
+                        .filter(c => typeof c.lat === 'number' && c.tags.access !== 'private' && c.tags.access !== 'no');
+                    chunk.forEach(e => {
+                        let best = null, bestD = Infinity;
+                        sites.forEach(c => {
+                            const d = map.distance([e.lat, e.lng], [c.lat, c.lng]);
+                            if (d < bestD) { bestD = d; best = c; }
+                        });
+                        campings[e.key] = (best && bestD <= radius)
+                            ? { name: best.tags.name || 'Camping sans nom', lat: +best.lat.toFixed(5), lng: +best.lng.toFixed(5), d: Math.round(bestD / 100) / 10, osm: best.osm }
+                            : null;
+                    });
+                    done += chunk.length;
+                    if (i + CHUNK < todo.length) await sleep(1500); // ménage le serveur gratuit
+                }
+                // On ne garde que les fins d'étape actuelles
+                const keep = new Set(ends.map(e => e.key));
+                Object.keys(campings).forEach(k => { if (!keep.has(k)) delete campings[k]; });
+                lsSet('my_bike_trip_campings', campings);
+                saveToCloud({ campings });
+                recalculateTotals();
+                const none = ends.filter(e => campings[e.key] === null).length;
+                updateStatus(none ? `Campings trouvés. ⚠️ ${none} étape(s) sans camping proche.` : "Campings trouvés pour toutes les étapes !");
+            } catch (e) {
+                console.error(e);
+                lsSet('my_bike_trip_campings', campings);
+                recalculateTotals();
+                updateStatus(`Recherche interrompue (${done}/${todo.length}). Relancez plus tard pour terminer.`);
+            } finally {
+                btnCampings.disabled = false;
+            }
+        });
+
+        // =====================================================================
+        // === STATISTIQUES (en tête du carnet) ===
+        // Pays : contours Natural Earth 1:50m, chargés seulement à l'ouverture du carnet.
+        // =====================================================================
+        const TOPOJSON_JS = 'https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js';
+        const WORLD_COUNTRIES = 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json';
+        const ISO_NUM_TO_A2 = {
+            '250': 'FR', '756': 'CH', '438': 'LI', '040': 'AT', '276': 'DE', '380': 'IT', '674': 'SM', '336': 'VA', '492': 'MC',
+            '705': 'SI', '191': 'HR', '070': 'BA', '499': 'ME', '688': 'RS', '008': 'AL', '807': 'MK', '300': 'GR', '100': 'BG',
+            '792': 'TR', '196': 'CY', '642': 'RO', '348': 'HU', '703': 'SK', '203': 'CZ', '616': 'PL', '724': 'ES', '620': 'PT',
+            '056': 'BE', '528': 'NL', '442': 'LU', '470': 'MT', '498': 'MD', '804': 'UA', '268': 'GE', '051': 'AM', '031': 'AZ',
+            '826': 'GB', '372': 'IE', '208': 'DK', '020': 'AD'
+        };
+        const regionNames = (() => { try { return new Intl.DisplayNames(['fr'], { type: 'region' }); } catch { return null; } })();
+        const flagOf = (a2) => a2 && a2 !== 'XK' ? String.fromCodePoint(...[...a2].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)) : '🏳️';
+
+        let countriesPromise = null;
+        function loadScriptOnce(src) {
+            return new Promise((resolve, reject) => {
+                if ([...document.scripts].some(sc => sc.src === src)) { resolve(); return; }
+                const sc = document.createElement('script');
+                sc.src = src; sc.onload = resolve; sc.onerror = reject;
+                document.head.appendChild(sc);
+            });
+        }
+        function geomBbox(g) {
+            const b = [180, 90, -180, -90];
+            const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+            polys.forEach(poly => poly[0].forEach(([x, y]) => {
+                if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y;
+            }));
+            return b;
+        }
+        function loadCountries() {
+            if (!countriesPromise) {
+                countriesPromise = (async () => {
+                    await loadScriptOnce(TOPOJSON_JS);
+                    const topo = await (await fetch(WORLD_COUNTRIES)).json();
+                    return topojson.feature(topo, topo.objects.countries).features
+                        .filter(f => f.geometry)
+                        .map(f => {
+                            const a2 = ISO_NUM_TO_A2[f.id] || (f.properties.name === 'Kosovo' ? 'XK' : null);
+                            let name = f.properties.name;
+                            if (a2 && regionNames) { try { name = regionNames.of(a2); } catch { /* nom anglais */ } }
+                            return { key: a2 || f.properties.name, a2, name, geom: f.geometry, bbox: geomBbox(f.geometry) };
+                        });
+                })().catch(e => { countriesPromise = null; throw e; });
+            }
+            return countriesPromise;
+        }
+        function inRing(x, y, ring) {
+            let inside = false;
+            for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                const [xi, yi] = ring[i], [xj, yj] = ring[j];
+                if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+            }
+            return inside;
+        }
+        function inPolygon(x, y, poly) {
+            if (!inRing(x, y, poly[0])) return false;
+            for (let k = 1; k < poly.length; k++) if (inRing(x, y, poly[k])) return false;
+            return true;
+        }
+        function inCountry(x, y, c) {
+            if (x < c.bbox[0] || x > c.bbox[2] || y < c.bbox[1] || y > c.bbox[3]) return false;
+            return c.geom.type === 'Polygon' ? inPolygon(x, y, c.geom.coordinates) : c.geom.coordinates.some(p => inPolygon(x, y, p));
+        }
+
+        // Km à vélo par pays (total et déjà parcourus), dans l'ordre du voyage
+        function computeCountryStats(countries) {
+            const pts = lastGlobalPoints;
+            const doneIdx = getDoneIdx();
+            const b = [180, 90, -180, -90];
+            pts.forEach(p => { if (p.lng < b[0]) b[0] = p.lng; if (p.lat < b[1]) b[1] = p.lat; if (p.lng > b[2]) b[2] = p.lng; if (p.lat > b[3]) b[3] = p.lat; });
+            const candidates = countries.filter(c => !(c.bbox[2] < b[0] || c.bbox[0] > b[2] || c.bbox[3] < b[1] || c.bbox[1] > b[3]));
+            const stats = new Map();
+            let last = null, acc = 0, accDone = 0, prev = null;
+            const countryAt = (p) => {
+                if (last && inCountry(p.lng, p.lat, last)) return last;
+                return candidates.find(c => inCountry(p.lng, p.lat, c)) || null;
+            };
+            for (let i = 0; i < pts.length; i++) {
+                const p = pts[i];
+                if (p.tripMode === 'train') { prev = null; continue; }
+                if (prev) {
+                    const d = map.distance(prev, p) / 1000;
+                    if (d < 20) { acc += d; if (i <= doneIdx) accDone += d; }
+                }
+                prev = p;
+                if (acc >= 2 || i === pts.length - 1) {
+                    const c = countryAt(p) || last; // en mer ou sur une côte imprécise : on garde le pays précédent
+                    if (c) {
+                        if (!stats.has(c.key)) stats.set(c.key, { name: c.name, a2: c.a2, km: 0, doneKm: 0 });
+                        const s = stats.get(c.key);
+                        s.km += acc; s.doneKm += accDone;
+                        last = c;
+                    }
+                    acc = 0; accDone = 0;
+                }
+            }
+            return [...stats.values()].filter(s => s.km >= 1);
+        }
+
+        function highestPoint() {
+            let best = null, bestIdx = -1;
+            lastGlobalPoints.forEach((p, i) => {
+                if (p.tripMode === 'train' || !hasEle(p)) return;
+                if (!best || p.meta.ele > best.meta.ele) { best = p; bestIdx = i; }
+            });
+            if (!best) return null;
+            const days = Object.keys(milestoneInfo).map(Number).sort((a, b) => a - b);
+            const day = days.find(d => milestoneInfo[d].idx >= bestIdx) || null;
+            return { lat: best.lat, lng: best.lng, ele: best.meta.ele, idx: bestIdx, day };
+        }
+
+        // Nom du col au point culminant (OpenStreetMap), mémorisé
+        const passNames = lsGet('my_bike_trip_pass_names', {}) || {};
+        async function passNameAt(pt) {
+            const key = campKey(pt.lat, pt.lng);
+            if (key in passNames) return passNames[key];
+            try {
+                const data = await overpassQuery(`[out:json][timeout:25];node["mountain_pass"="yes"](around:2000,${pt.lat},${pt.lng});out tags;`);
+                let best = null, bestD = Infinity;
+                (data.elements || []).forEach(el => {
+                    if (!el.tags || !el.tags.name) return;
+                    const d = map.distance([pt.lat, pt.lng], [el.lat, el.lon]);
+                    if (d < bestD) { bestD = d; best = el.tags.name; }
+                });
+                passNames[key] = best;
+                lsSet('my_bike_trip_pass_names', passNames);
+                return best;
+            } catch { return null; }
+        }
+
+        let countryCache = { version: -1, done: -1, list: null };
+        const fmtInt = (n) => Math.round(n).toLocaleString('fr-FR');
+
+        async function renderStats() {
+            const box = document.getElementById('trip-stats');
+            if (!lastGlobalPoints.length) { box.innerHTML = ''; return; }
+            const totals = {
+                km: parseFloat(document.getElementById('total-dist').innerText.replace(/[^\d]/g, '')) || 0
+            };
+            const last = Object.keys(milestoneInfo).map(Number);
+            const finalInfo = last.length ? milestoneInfo[Math.max(...last)] : null;
+            const total = finalInfo ? { km: finalInfo.km, up: finalInfo.cumUp || 0, down: finalInfo.cumDown || 0 } : { km: totals.km, up: 0, down: 0 };
+            const done = getDoneTotals();
+            const high = highestPoint();
+            const highDone = high && getDoneIdx() >= high.idx;
+
+            const countryHtml = (list) => {
+                if (!list) return `<p class="stats-p" style="color:var(--c-slate)">Calcul des pays traversés…</p>`;
+                if (!list.length) return `<p class="stats-p" style="color:var(--c-slate)">Pays indisponibles pour le moment.</p>`;
+                return `<ul class="country-list">` + list.map(c => {
+                    const started = c.doneKm >= 0.5;
+                    const finished = started && c.doneKm >= c.km - 0.5;
+                    const kmText = !started ? `${fmtInt(c.km)} km prévus`
+                        : finished ? `<b>${fmtInt(c.km)} km</b>`
+                        : `<b>${fmtInt(c.doneKm)}</b> sur ${fmtInt(c.km)} km`;
+                    return `<li class="${started ? 'done' : ''}">${flagOf(c.a2)} ${escapeHtml(c.name)}, ${kmText}</li>`;
+                }).join('') + `</ul>`;
+            };
+            const countText = (list) => list ? `<span>${list.filter(c => c.doneKm >= 0.5).length} sur ${list.length}</span>` : '';
+
+            const cached = countryCache.version === statsVersion && countryCache.done === completedDays ? countryCache.list : null;
+
+            const draw = (list, passName) => {
+                box.innerHTML = `
+                    <div class="stat-grid">
+                        <div class="stat"><span class="stat-num">${fmtInt(done.km)}<small>km</small></span><span class="stat-label">parcourus sur ${fmtInt(total.km)}</span></div>
+                        <div class="stat"><span class="stat-num">${fmtInt(done.up)}<small>m</small></span><span class="stat-label">D+ sur ${fmtInt(total.up)}</span></div>
+                        <div class="stat"><span class="stat-num">${fmtInt(done.down)}<small>m</small></span><span class="stat-label">D- sur ${fmtInt(total.down)}</span></div>
+                    </div>
+                    <div class="stats-block">
+                        <h3 class="stats-h">Pays traversés ${countText(list)}</h3>
+                        ${countryHtml(list)}
+                    </div>
+                    ${high ? `<div class="stats-block">
+                        <h3 class="stats-h">Plus haut col</h3>
+                        <p class="stats-p"><b>${fmtInt(high.ele)} m</b>${passName ? `, ${escapeHtml(passName)}` : ''}${high.day ? `, étape J${high.day}` : ''}${highDone ? ' ✓ franchi' : ''}
+                            <button data-action="high">Voir sur la carte</button></p>
+                    </div>` : ''}`;
+                const btn = box.querySelector('[data-action="high"]');
+                if (btn) btn.addEventListener('click', () => { closeCarnet(); map.flyTo([high.lat, high.lng], 12, { duration: 1.2 }); });
+            };
+
+            const knownPass = high ? passNames[campKey(high.lat, high.lng)] : null;
+            draw(cached, knownPass);
+            if (cached && (!high || campKey(high.lat, high.lng) in passNames)) return;
+
+            const version = statsVersion;
+            let list = cached;
+            try {
+                if (!list) {
+                    list = computeCountryStats(await loadCountries());
+                    countryCache = { version, done: completedDays, list };
+                }
+            } catch (e) {
+                console.error("Pays : chargement impossible", e);
+                list = [];
+            }
+            const passName = high ? await passNameAt(high) : null;
+            if (version === statsVersion && !carnetEl.classList.contains('hidden')) draw(list, passName);
+        }
+
         // === CALCULS ===
         function extractPoints(layer) {
             const pts = [];
@@ -2126,6 +2545,10 @@
             document.getElementById('total-loss').innerText = '-' + Math.round(result.loss) + ' m';
             document.getElementById('total-time').innerText = totalCalculatedDays + ' jours' +
                 (transportDayCount ? ` (dont ${transportDayCount} de transport)` : '');
+            lastGlobalPoints = globalPoints;
+            statsVersion++;
+            drawDoneTrace();
+            updateCampingsInfo();
             updateProgressBar();
             updateMilestoneVisibility();
             drawElevationChart(globalPoints);
@@ -2138,7 +2561,7 @@
             const isLong = label.length > 3;
             const width = isFinal ? 40 : (label.length <= 2 ? 24 : label.length === 3 ? 28 : 34);
             const icon = L.divIcon({
-                className: `milestone-icon ${isLong ? 'long' : ''} ${isCompleted ? 'completed' : ''}`,
+                className: `milestone-icon ${isLong ? 'long' : ''} ${isCompleted ? 'completed' : ''} ${campings[campKey(latlng.lat, latlng.lng)] === null ? 'no-camp' : ''}`,
                 html: label,
                 iconSize: [width, 24],
                 iconAnchor: [width / 2, 12]
@@ -2152,6 +2575,20 @@
 
             let html = `<b>Étape J${day} • ${dateStr}</b>${isFinal ? ' 🏁' : ''}<br>Dist: ${Math.round(dist)}km<br>D+: ${Math.round(elev)}m<br>D-: ${Math.round(loss)}m`;
             if (isOverride) html += `<br><span class="text-xs text-orange-600 font-bold">⚠️ Étape modifiée manuellement</span>`;
+
+            // Camping le plus proche (si la recherche a été faite pour ce point)
+            const camp = campings[campKey(latlng.lat, latlng.lng)];
+            if (camp === null) {
+                html += `<br><span class="text-xs font-bold" style="color:#b45309">⚠️ Aucun camping à moins de ${CAMPING_RADIUS_KM} km</span>`;
+            } else if (camp) {
+                html += `<br><span class="text-xs">🏕️ ${escapeHtml(camp.name)} à ${String(camp.d).replace('.', ',')} km</span>`;
+                L.marker([camp.lat, camp.lng], {
+                    icon: L.divIcon({ className: '', html: '<div class="camp-pin">⛺</div>', iconSize: [22, 22], iconAnchor: [11, 11] }),
+                    zIndexOffset: 300
+                }).bindPopup(`<b>${escapeHtml(camp.name)}</b><br>Fin du J${day} à ${String(camp.d).replace('.', ',')} km` +
+                    (camp.osm ? `<br><a href="https://www.openstreetmap.org/${camp.osm}" target="_blank" rel="noopener">Voir sur OpenStreetMap</a>` : ''))
+                  .addTo(milestoneLayerGroup);
+            }
 
             html += `<button onclick="showStageWeather(${day}, ${lat}, ${lng}, '${iso}')" class="mt-2 bg-sky-100 hover:bg-sky-200 text-sky-800 px-2 py-1 rounded text-xs w-full transition">🌤️ Météo à l'arrivée</button>`;
             html += `<div class="stage-weather text-xs mt-1 leading-5"></div>`;
@@ -2200,6 +2637,7 @@
 
             // Place les trajets en attente sur le planning (en cours de route, ou au retour après le dernier jour de vélo)
             let lastRidePoint = null;
+            let lastRideIdx = -1;
             const placeTransports = (startDay = totalRealDays, isReturn = false) => {
                 let day = startDay;
                 let lastPlacedDay = null;
@@ -2229,9 +2667,10 @@
                 return lastPlacedDay;
             };
 
-            const closeDay = (atPoint, isOverride) => {
+            const closeDay = (atPoint, isOverride, idx) => {
                 createMilestone(totalRealDays, atPoint, currentDayDist, currentDayElev, isOverride, false, baseDate, currentDayLoss);
-                milestoneInfo[totalRealDays] = { km: result.dist, lat: atPoint.lat, lng: atPoint.lng, dayKm: currentDayDist, up: currentDayElev, down: currentDayLoss };
+                milestoneInfo[totalRealDays] = { km: result.dist, lat: atPoint.lat, lng: atPoint.lng, dayKm: currentDayDist, up: currentDayElev, down: currentDayLoss,
+                    idx, cumUp: result.elev, cumDown: result.loss };
                 lastMilestoneDay = totalRealDays;
                 currentDayDist = 0;
                 currentDayElev = 0;
@@ -2248,7 +2687,7 @@
                         // Début d'un trajet en train/bateau : la journée de vélo s'arrête à la gare / au port
                         const tDays = transportDaysFor(curr.transportHours);
                         if (lastBikePoint && (currentDayDist >= MIN_KM_BEFORE_TRAIN || (tDays > 0 && currentDayDist > 0.5))) {
-                            closeDay(lastBikePoint, !!stepOverrides[totalRealDays]);
+                            closeDay(lastBikePoint, !!stepOverrides[totalRealDays], lastRideIdx);
                         }
                         pendingTransports.push({ name: curr.traceName, hours: curr.transportHours, latlng: curr });
                     }
@@ -2288,6 +2727,7 @@
                 }
                 lastBikePoint = curr;
                 lastRidePoint = curr;
+                lastRideIdx = i;
 
                 const overrideDist = stepOverrides[totalRealDays];
                 let endOfDay = false;
@@ -2298,13 +2738,14 @@
                     else if (currentDayDist >= p['target-dist'] && currentDayElev >= p['target-elev-min']) endOfDay = true;
                     else if (currentDayDist >= p['max-dist']) endOfDay = true;
                 }
-                if (endOfDay) closeDay(curr, !!overrideDist);
+                if (endOfDay) closeDay(curr, !!overrideDist, i);
             }
 
             // Dernier jour de vélo (🏁)
             if (currentDayDist > 0.5 && lastRidePoint) {
                 createMilestone(totalRealDays, lastRidePoint, currentDayDist, currentDayElev, !!stepOverrides[totalRealDays], true, baseDate, currentDayLoss);
-                milestoneInfo[totalRealDays] = { km: result.dist, lat: lastRidePoint.lat, lng: lastRidePoint.lng, dayKm: currentDayDist, up: currentDayElev, down: currentDayLoss };
+                milestoneInfo[totalRealDays] = { km: result.dist, lat: lastRidePoint.lat, lng: lastRidePoint.lng, dayKm: currentDayDist, up: currentDayElev, down: currentDayLoss,
+                    idx: lastRideIdx, cumUp: result.elev, cumDown: result.loss };
                 lastMilestoneDay = totalRealDays;
             }
             result.days = lastMilestoneDay;
