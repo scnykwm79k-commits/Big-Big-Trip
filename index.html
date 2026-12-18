@@ -639,7 +639,7 @@
         // Image de fond de l'écran d'accueil : fichier posé à côté d'index.html (laisser '' pour aucun).
         // Pendant le voyage, la dernière photo du carnet la remplace automatiquement.
         const LOADING_BG_IMAGE = 'fond.webp';
-        const LOADING_BG_LATEST_PHOTO = true;
+        const LOADING_BG_LATEST_PHOTO = false;
 
         // Campings des fins d'étape (recherche OpenStreetMap enregistrée dans le cloud)
         const CAMPING_RADIUS_KM = 10;
@@ -2242,7 +2242,13 @@
             if (!isAdminSignedIn()) { updateStatus("Connectez-vous en admin pour lancer la recherche."); return; }
             const ends = Object.values(milestoneInfo).map(info => ({ lat: info.lat, lng: info.lng, key: campKey(info.lat, info.lng) }));
             const todo = ends.filter(e => !(e.key in campings));
-            if (!todo.length) { updateStatus("Toutes les fins d'étape ont déjà été cherchées."); return; }
+            if (!todo.length) {
+                // Déjà cherchés sur cet appareil : on (ré)envoie quand même au cloud,
+                // au cas où une sauvegarde précédente aurait échoué
+                await saveToCloud({ campings });
+                updateStatus("Campings déjà trouvés : envoyés au cloud pour tous les appareils.");
+                return;
+            }
 
             btnCampings.disabled = true;
             const radius = CAMPING_RADIUS_KM * 1000;
@@ -2288,6 +2294,7 @@
             } catch (e) {
                 console.error(e);
                 lsSet('my_bike_trip_campings', campings);
+                saveToCloud({ campings }); // on garde ce qui a déjà été trouvé
                 recalculateTotals();
                 updateStatus(`Recherche interrompue (${done}/${todo.length}). Relancez plus tard pour terminer.`);
             } finally {
